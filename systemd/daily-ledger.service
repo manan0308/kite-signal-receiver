@@ -1,0 +1,17 @@
+[Unit]
+Description=Daily Kite holdings and trading ledger
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/signal-streaming
+Environment=PYTHONUNBUFFERED=1
+Environment=CHROME_BINARY=/usr/bin/google-chrome
+EnvironmentFile=-/opt/signal-streaming/.telegram.env
+ExecStart=/opt/signal-streaming/.venv/bin/python -m signal_streaming.daily_ledger --api-key-file /opt/signal-streaming/api_key.txt --access-token-file /opt/signal-streaming/access_token.txt --ledger-dir /opt/signal-streaming/ledger
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+Nice=10

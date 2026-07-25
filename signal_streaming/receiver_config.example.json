@@ -1,0 +1,30 @@
+{
+  "host": "0.0.0.0",
+  "port": 8765,
+  "websocket_path": "/ws/signals",
+  "expected_api_key": "REPLACE_WITH_SHARED_SIGNAL_API_KEY",
+  "max_message_size_bytes": 65536,
+  "max_messages_per_minute": 120,
+  "kite_api_key_file": "api_key.txt",
+  "kite_access_token_file": "access_token.txt",
+  "state_file": "processed_signals.json",
+  "log_file": "signal_receiver.log",
+  "allow_replay": false,
+  "asset_to_scrip": {
+    "GOLD": "GOLDBEES",
+    "NIFTYLC": "NIF100BEES",
+    "NIFTYMC": "MID150BEES",
+    "NIFTYSC": "HDFCSML250",
+    "NASDAQ": "MON100"
+  },
+  "executor": {
+    "dry_run": true,
+    "place_orders": false,
+    "sell_liquidcase_for_cash": true,
+    "slippage_buy": 0.0003,
+    "slippage_sell": 0.00004,
+    "settlement_wait_seconds": 10,
+    "order_pause_seconds": 10,
+    "execution_log_file": "signal_execution_history.csv"
+  }
+}

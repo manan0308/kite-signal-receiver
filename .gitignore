@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.idea/
+.vscode/
+.venv/
+venv/
+
+# Never commit credentials or tokens.
+api_key.txt
+access_token.txt
+.telegram.env
+receiver_config.json
+sender_config.json
+*.secret
+*.pem
+
+# Runtime state and account data.
+ledger/
+logs/
+*.log
+processed_signals.json
+signal_execution_history.csv
+*.tmp

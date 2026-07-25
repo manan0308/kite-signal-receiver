@@ -1,0 +1,11 @@
+[Unit]
+Description=Capture Kite holdings ledger after NSE close
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 16:05:00 Asia/Kolkata
+Persistent=true
+AccuracySec=1min
+Unit=daily-ledger.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,5 @@
+kiteconnect>=5.0,<6
+pyotp>=2.9,<3
+selenium>=4.20,<5
+websockets>=12.0,<16
+requests>=2.31,<3

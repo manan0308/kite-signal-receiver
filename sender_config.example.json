@@ -1,0 +1,3 @@
+{
+  "websocket_url": "ws://YOUR_VPS_PUBLIC_IP:8765/ws/signals?api_key=YOUR_SHARED_SIGNAL_KEY"
+}

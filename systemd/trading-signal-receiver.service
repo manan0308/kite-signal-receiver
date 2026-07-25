@@ -1,0 +1,21 @@
+[Unit]
+Description=Kite trading signal WebSocket receiver
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/signal-streaming
+Environment=PYTHONUNBUFFERED=1
+Environment=CHROME_BINARY=/usr/bin/google-chrome
+EnvironmentFile=-/opt/signal-streaming/.telegram.env
+ExecStart=/opt/signal-streaming/.venv/bin/python -m signal_streaming.vps_receiver --config /opt/signal-streaming/receiver_config.json
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
