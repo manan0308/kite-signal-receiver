@@ -303,6 +303,17 @@ Kite session and records:
 Same-day reruns replace that day's rows instead of duplicating them. Raw JSON
 provides an audit snapshot. All account files are mode `600`.
 
+`daily_account_summary.csv` contains one row per date, including holdings
+market value, available equity cash, estimated account NAV and day P&L. The
+estimated NAV is:
+
+```text
+holdings market value + available equity cash
+```
+
+The 4:05 PM Telegram summary reports the same NAV estimate, holdings value,
+cash, day P&L, orders and trades.
+
 Run it manually:
 
 ```bash

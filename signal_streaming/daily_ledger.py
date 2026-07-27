@@ -17,7 +17,7 @@ from signal_streaming.vps_autologin import read_credentials
 
 
 IST = ZoneInfo("Asia/Kolkata")
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 SUMMARY_FIELDS = [
@@ -31,6 +31,7 @@ SUMMARY_FIELDS = [
     "unrealized_pnl",
     "day_pnl_estimate",
     "equity_available_cash",
+    "account_nav_estimate",
     "equity_live_balance",
     "equity_opening_balance",
     "equity_collateral",
@@ -155,6 +156,17 @@ def _integer(value: Any) -> int:
 
 def _text(value: Any) -> str:
     return "" if value is None else str(value)
+
+
+def estimate_account_nav(
+    holdings_market_value: Any,
+    available_cash: Any,
+) -> float:
+    """Estimate account NAV as holdings market value plus available cash."""
+    return round(
+        _number(holdings_market_value) + _number(available_cash),
+        2,
+    )
 
 
 def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
@@ -342,6 +354,14 @@ def capture_daily_ledger(
             equity = margins.get("equity", {}) or {}
             available = equity.get("available", {}) or {}
             utilised = equity.get("utilised", {}) or {}
+            holdings_market_value = round(
+                sum(_number(row["market_value"]) for row in holding_rows),
+                2,
+            )
+            equity_available_cash = round(
+                _number(available.get("cash")),
+                2,
+            )
             summary_row = {
                 "schema_version": SCHEMA_VERSION,
                 "snapshot_date_ist": snapshot_date,
@@ -351,10 +371,7 @@ def capture_daily_ledger(
                     _integer(row["total_quantity"])
                     for row in holding_rows
                 ),
-                "market_value": round(
-                    sum(_number(row["market_value"]) for row in holding_rows),
-                    2,
-                ),
+                "market_value": holdings_market_value,
                 "investment_value": round(
                     sum(
                         _number(row["investment_value"])
@@ -374,8 +391,10 @@ def capture_daily_ledger(
                     ),
                     2,
                 ),
-                "equity_available_cash": round(
-                    _number(available.get("cash")), 2
+                "equity_available_cash": equity_available_cash,
+                "account_nav_estimate": estimate_account_nav(
+                    holdings_market_value,
+                    equity_available_cash,
                 ),
                 "equity_live_balance": round(
                     _number(available.get("live_balance")), 2
@@ -435,6 +454,7 @@ def capture_daily_ledger(
                     "schema_version": SCHEMA_VERSION,
                     "snapshot_date_ist": snapshot_date,
                     "snapshot_at_utc": snapshot_at,
+                    "summary": summary_row,
                     "holdings": holdings,
                     "positions": positions,
                     "margins": margins,
@@ -444,12 +464,16 @@ def capture_daily_ledger(
             )
 
             notify(
-                "The daily account ledger is ready\n\n"
-                f"Ledger date: {format_date_long(snapshot_date)}\n"
-                f"Holdings: {len(holding_rows)}\n"
-                f"Orders recorded today: {len(order_rows)}\n"
-                f"Trades executed today: {len(trade_rows)}\n"
-                f"Portfolio market value: ₹{summary_row['market_value']:,.2f}"
+                "Today's account summary\n\n"
+                f"Date: {format_date_long(snapshot_date)}\n"
+                f"Estimated NAV: ₹"
+                f"{summary_row['account_nav_estimate']:,.2f}\n"
+                f"Holdings value: ₹{summary_row['market_value']:,.2f}\n"
+                f"Available cash: ₹"
+                f"{summary_row['equity_available_cash']:,.2f}\n"
+                f"Day P&L estimate: ₹"
+                f"{summary_row['day_pnl_estimate']:,.2f}\n"
+                f"Orders: {len(order_rows)} | Trades: {len(trade_rows)}"
             )
             return summary_row
         except Exception as exc:
