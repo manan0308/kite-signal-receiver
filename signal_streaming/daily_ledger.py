@@ -17,7 +17,7 @@ from signal_streaming.vps_autologin import read_credentials
 
 
 IST = ZoneInfo("Asia/Kolkata")
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 SUMMARY_FIELDS = [
@@ -27,12 +27,13 @@ SUMMARY_FIELDS = [
     "holdings_count",
     "total_quantity",
     "market_value",
+    "same_day_cnc_market_value",
     "investment_value",
     "unrealized_pnl",
-    "day_pnl_estimate",
+    "market_pnl_today",
     "equity_available_cash",
-    "account_nav_estimate",
     "equity_live_balance",
+    "account_value",
     "equity_opening_balance",
     "equity_collateral",
     "equity_utilised_debits",
@@ -53,6 +54,7 @@ HOLDING_FIELDS = [
     "quantity",
     "t1_quantity",
     "total_quantity",
+    "net_quantity",
     "used_quantity",
     "authorised_quantity",
     "opening_quantity",
@@ -158,13 +160,16 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value)
 
 
-def estimate_account_nav(
+def calculate_account_value(
     holdings_market_value: Any,
-    available_cash: Any,
+    live_balance: Any,
+    same_day_cnc_market_value: Any,
 ) -> float:
-    """Estimate account NAV as holdings market value plus available cash."""
+    """Calculate the marked account value for the supported CNC workflow."""
     return round(
-        _number(holdings_market_value) + _number(available_cash),
+        _number(holdings_market_value)
+        + _number(live_balance)
+        + _number(same_day_cnc_market_value),
         2,
     )
 
@@ -223,7 +228,9 @@ def _holding_row(
 ) -> dict[str, Any]:
     quantity = _integer(holding.get("quantity"))
     t1_quantity = _integer(holding.get("t1_quantity"))
+    used_quantity = _integer(holding.get("used_quantity"))
     total_quantity = quantity + t1_quantity
+    net_quantity = max(total_quantity - used_quantity, 0)
     average_price = _number(holding.get("average_price"))
     last_price = _number(holding.get("last_price"))
     return {
@@ -237,7 +244,8 @@ def _holding_row(
         "quantity": quantity,
         "t1_quantity": t1_quantity,
         "total_quantity": total_quantity,
-        "used_quantity": _integer(holding.get("used_quantity")),
+        "net_quantity": net_quantity,
+        "used_quantity": used_quantity,
         "authorised_quantity": _integer(
             holding.get("authorised_quantity")
         ),
@@ -248,8 +256,8 @@ def _holding_row(
         "average_price": round(average_price, 6),
         "last_price": round(last_price, 6),
         "close_price": round(_number(holding.get("close_price")), 6),
-        "market_value": round(total_quantity * last_price, 2),
-        "investment_value": round(total_quantity * average_price, 2),
+        "market_value": round(net_quantity * last_price, 2),
+        "investment_value": round(net_quantity * average_price, 2),
         "pnl": round(_number(holding.get("pnl")), 2),
         "day_change": round(_number(holding.get("day_change")), 6),
         "day_change_percentage": round(
@@ -258,6 +266,47 @@ def _holding_row(
         ),
         "discrepancy": bool(holding.get("discrepancy", False)),
     }
+
+
+def _same_day_cnc_market_value(positions: dict[str, Any]) -> float:
+    """Value CNC purchases that have not moved into holdings yet."""
+    market_value = 0.0
+    for item in positions.get("net", []) or []:
+        if _text(item.get("product")).upper() != "CNC":
+            continue
+        if _text(item.get("exchange")).upper() not in {"NSE", "BSE"}:
+            continue
+        if _integer(item.get("overnight_quantity")) != 0:
+            continue
+
+        quantity = _integer(item.get("quantity"))
+        if quantity <= 0:
+            # Same-day sales from existing holdings are already removed through
+            # the holding's used_quantity field.
+            continue
+
+        multiplier = _number(item.get("multiplier")) or 1.0
+        last_price = _number(item.get("last_price"))
+        if last_price:
+            market_value += quantity * multiplier * last_price
+        else:
+            market_value += _number(item.get("value")) + _number(
+                item.get("pnl")
+            )
+    return round(market_value, 2)
+
+
+def _position_pnl(
+    positions: dict[str, Any],
+    position_set: str,
+) -> float:
+    return round(
+        sum(
+            _number(item.get("m2m"))
+            for item in positions.get(position_set, []) or []
+        ),
+        2,
+    )
 
 
 def _position_rows(
@@ -362,16 +411,33 @@ def capture_daily_ledger(
                 _number(available.get("cash")),
                 2,
             )
+            equity_live_balance = round(
+                _number(available.get("live_balance")),
+                2,
+            )
+            same_day_cnc_market_value = _same_day_cnc_market_value(
+                positions
+            )
+            holdings_day_pnl = round(
+                sum(
+                    _number(row["net_quantity"])
+                    * _number(row["day_change"])
+                    for row in holding_rows
+                ),
+                2,
+            )
+            positions_day_pnl = _position_pnl(positions, "day")
             summary_row = {
                 "schema_version": SCHEMA_VERSION,
                 "snapshot_date_ist": snapshot_date,
                 "snapshot_at_utc": snapshot_at,
                 "holdings_count": len(holding_rows),
                 "total_quantity": sum(
-                    _integer(row["total_quantity"])
+                    _integer(row["net_quantity"])
                     for row in holding_rows
                 ),
                 "market_value": holdings_market_value,
+                "same_day_cnc_market_value": same_day_cnc_market_value,
                 "investment_value": round(
                     sum(
                         _number(row["investment_value"])
@@ -383,21 +449,16 @@ def capture_daily_ledger(
                     sum(_number(row["pnl"]) for row in holding_rows),
                     2,
                 ),
-                "day_pnl_estimate": round(
-                    sum(
-                        _number(row["total_quantity"])
-                        * _number(row["day_change"])
-                        for row in holding_rows
-                    ),
+                "market_pnl_today": round(
+                    holdings_day_pnl + positions_day_pnl,
                     2,
                 ),
                 "equity_available_cash": equity_available_cash,
-                "account_nav_estimate": estimate_account_nav(
+                "equity_live_balance": equity_live_balance,
+                "account_value": calculate_account_value(
                     holdings_market_value,
-                    equity_available_cash,
-                ),
-                "equity_live_balance": round(
-                    _number(available.get("live_balance")), 2
+                    equity_live_balance,
+                    same_day_cnc_market_value,
                 ),
                 "equity_opening_balance": round(
                     _number(available.get("opening_balance")), 2
@@ -466,13 +527,15 @@ def capture_daily_ledger(
             notify(
                 "Today's account summary\n\n"
                 f"Date: {format_date_long(snapshot_date)}\n"
-                f"Estimated NAV: ₹"
-                f"{summary_row['account_nav_estimate']:,.2f}\n"
-                f"Holdings value: ₹{summary_row['market_value']:,.2f}\n"
-                f"Available cash: ₹"
-                f"{summary_row['equity_available_cash']:,.2f}\n"
-                f"Day P&L estimate: ₹"
-                f"{summary_row['day_pnl_estimate']:,.2f}\n"
+                f"Current account value: ₹"
+                f"{summary_row['account_value']:,.2f}\n"
+                f"Settled holdings: ₹{summary_row['market_value']:,.2f}\n"
+                f"Today's CNC positions: ₹"
+                f"{summary_row['same_day_cnc_market_value']:,.2f}\n"
+                f"Current cash balance: ₹"
+                f"{summary_row['equity_live_balance']:,.2f}\n"
+                f"Market P&L today: ₹"
+                f"{summary_row['market_pnl_today']:,.2f}\n"
                 f"Orders: {len(order_rows)} | Trades: {len(trade_rows)}"
             )
             return summary_row

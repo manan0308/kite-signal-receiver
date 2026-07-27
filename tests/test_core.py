@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from signal_streaming.daily_ledger import (
+    calculate_account_value,
     capture_daily_ledger,
-    estimate_account_nav,
 )
 from signal_streaming.kite_executor import KiteSignalExecutor
 from signal_streaming.scheduled_login import refresh_daily_session
@@ -92,6 +92,49 @@ class FakeLedgerKite:
         return []
 
 
+class FakeSameDayCncLedgerKite(FakeLedgerKite):
+    prices = [118.62, 179.94, 115.19, 237.47, 266.49]
+    pnls = [-0.16, 0.20, 0.0, 0.05, 0.38]
+
+    def holdings(self) -> list[dict]:
+        return []
+
+    def positions(self) -> dict:
+        rows = [
+            {
+                "tradingsymbol": f"ETF{index}",
+                "exchange": "NSE",
+                "product": "CNC",
+                "quantity": 1,
+                "overnight_quantity": 0,
+                "multiplier": 1,
+                "last_price": price,
+                "m2m": pnl,
+                "pnl": pnl,
+            }
+            for index, (price, pnl) in enumerate(
+                zip(self.prices, self.pnls, strict=True),
+                start=1,
+            )
+        ]
+        return {"net": rows, "day": rows}
+
+    def margins(self) -> dict:
+        return {
+            "equity": {
+                "available": {
+                    "cash": 0,
+                    "live_balance": 26_082.76,
+                    "opening_balance": 0,
+                    "intraday_payin": 27_000,
+                    "collateral": 0,
+                },
+                "utilised": {"debits": 917.24},
+                "net": 26_082.76,
+            }
+        }
+
+
 class FormattingTests(unittest.TestCase):
     def test_long_date(self) -> None:
         self.assertEqual(
@@ -125,10 +168,10 @@ class FormattingTests(unittest.TestCase):
         self.assertIn("Buy 1 unit of GOLDBEES", message)
         self.assertIn("27th July, 2026 (Monday)", message)
 
-    def test_account_nav_estimate(self) -> None:
+    def test_account_value_calculation(self) -> None:
         self.assertEqual(
-            estimate_account_nav(125_000.25, 24_999.75),
-            150_000.00,
+            calculate_account_value(1_000, 500, 250.25),
+            1_750.25,
         )
 
 
@@ -194,7 +237,7 @@ class ScheduledLoginTests(unittest.TestCase):
 
 
 class DailyLedgerTests(unittest.TestCase):
-    def test_nav_is_saved_and_sent_in_one_summary(self) -> None:
+    def test_account_value_is_saved_and_sent_in_one_summary(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             api_key_file = root / "api_key.txt"
@@ -222,20 +265,65 @@ class DailyLedgerTests(unittest.TestCase):
                     ledger_dir,
                 )
 
-            self.assertEqual(summary["account_nav_estimate"], 1_500.0)
+            self.assertEqual(summary["account_value"], 1_500.0)
             summary_csv = (
                 ledger_dir / "daily_account_summary.csv"
             ).read_text(encoding="utf-8")
-            self.assertIn("account_nav_estimate", summary_csv)
+            self.assertIn("account_value", summary_csv)
             raw = next((ledger_dir / "raw").glob("*.json"))
             self.assertEqual(
                 json.loads(raw.read_text(encoding="utf-8"))[
                     "summary"
-                ]["account_nav_estimate"],
+                ]["account_value"],
                 1_500.0,
             )
             self.assertEqual(len(messages), 1)
-            self.assertIn("Estimated NAV: ₹1,500.00", messages[0])
+            self.assertIn(
+                "Current account value: ₹1,500.00",
+                messages[0],
+            )
+
+    def test_same_day_cnc_positions_are_included(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            api_key_file = root / "api_key.txt"
+            access_token_file = root / "access_token.txt"
+            ledger_dir = root / "ledger"
+            api_key_file.write_text(
+                "api secret user password totp",
+                encoding="utf-8",
+            )
+            access_token_file.write_text("token", encoding="utf-8")
+            messages: list[str] = []
+            with (
+                patch(
+                    "signal_streaming.daily_ledger.KiteConnect",
+                    return_value=FakeSameDayCncLedgerKite(),
+                ),
+                patch(
+                    "signal_streaming.daily_ledger.notify",
+                    side_effect=lambda message: messages.append(message),
+                ),
+            ):
+                summary = capture_daily_ledger(
+                    api_key_file,
+                    access_token_file,
+                    ledger_dir,
+                )
+
+            self.assertEqual(summary["market_value"], 0)
+            self.assertEqual(
+                summary["same_day_cnc_market_value"],
+                917.71,
+            )
+            self.assertEqual(summary["equity_live_balance"], 26_082.76)
+            self.assertEqual(summary["account_value"], 27_000.47)
+            self.assertEqual(summary["market_pnl_today"], 0.47)
+            self.assertEqual(len(messages), 1)
+            self.assertIn(
+                "Current account value: ₹27,000.47",
+                messages[0],
+            )
 
 
 if __name__ == "__main__":

@@ -303,16 +303,21 @@ Kite session and records:
 Same-day reruns replace that day's rows instead of duplicating them. Raw JSON
 provides an audit snapshot. All account files are mode `600`.
 
-`daily_account_summary.csv` contains one row per date, including holdings
-market value, available equity cash, estimated account NAV and day P&L. The
-estimated NAV is:
+`daily_account_summary.csv` contains one row per date, including settled
+holdings, same-day CNC positions, the current cash balance, calculated account
+value and market P&L. The account value for the supported CNC workflow is:
 
 ```text
-holdings market value + available equity cash
+settled holdings at Kite last price
++ same-day net CNC purchases at Kite last price
++ current equity live balance
 ```
 
-The 4:05 PM Telegram summary reports the same NAV estimate, holdings value,
-cash, day P&L, orders and trades.
+This avoids showing zero on days when newly bought CNC securities are still in
+Kite positions and have not moved into holdings. `used_quantity` is removed
+from settled holdings so same-day sales are not double-counted. The 4:05 PM
+Telegram summary reports the same account value, components, market P&L,
+orders and trades.
 
 Run it manually:
 
