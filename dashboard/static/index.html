@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#f2f0e8">
+    <title>Portfolio Analytics · Darpan's Multi Asset Algo</title>
+    <meta
+      name="description"
+      content="Private portfolio performance, return and risk analytics."
+    >
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Portfolio analytics home">
+          <span class="brand-mark">D</span>
+          <span>
+            <strong>Darpan's Multi Asset Algo</strong>
+            <small>Portfolio analytics</small>
+          </span>
+        </a>
+        <div class="status-cluster">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>Private · Kite ledger</span>
+          <span class="last-updated" id="lastUpdated">Loading…</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="loading-card" id="loadingState" aria-live="polite">
+          <div class="loading-line loading-line-wide"></div>
+          <div class="loading-line"></div>
+          <div class="loading-grid">
+            <div></div><div></div><div></div><div></div>
+          </div>
+        </section>
+
+        <div id="dashboard" hidden>
+          <section class="hero">
+            <div>
+              <p class="eyebrow">Current account value</p>
+              <h1 id="accountValue">₹0</h1>
+              <div class="return-line">
+                <span id="profitValue">₹0</span>
+                <span class="return-pill" id="absoluteReturn">0.00%</span>
+                <span>since inception</span>
+              </div>
+            </div>
+            <div class="hero-meta">
+              <p>Snapshot date</p>
+              <strong id="snapshotDate">—</strong>
+              <small id="coverageText">Waiting for history</small>
+            </div>
+          </section>
+
+          <section class="metric-grid" aria-label="Key portfolio metrics">
+            <article class="metric-card">
+              <p>Absolute return</p>
+              <strong id="absoluteReturnCard">—</strong>
+              <small>Profit ÷ net contributions</small>
+            </article>
+            <article class="metric-card">
+              <p>XIRR</p>
+              <strong id="xirrValue">—</strong>
+              <small id="xirrNote">Annualised, cash-flow adjusted</small>
+            </article>
+            <article class="metric-card">
+              <p>Maximum drawdown</p>
+              <strong id="drawdownValue">—</strong>
+              <small>Peak-to-trough decline</small>
+            </article>
+            <article class="metric-card">
+              <p>Market P&amp;L today</p>
+              <strong id="dayPnlValue">—</strong>
+              <small>Before brokerage and charges</small>
+            </article>
+          </section>
+
+          <section class="panel performance-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Performance</p>
+                <h2>Portfolio value</h2>
+              </div>
+              <div class="range-switcher" aria-label="Chart date range">
+                <button type="button" data-range="30">1M</button>
+                <button type="button" data-range="90">3M</button>
+                <button type="button" data-range="365">1Y</button>
+                <button type="button" data-range="all" class="active">All</button>
+              </div>
+            </div>
+            <div class="chart-wrap">
+              <canvas
+                id="performanceChart"
+                role="img"
+                aria-label="Portfolio account value over time"
+              ></canvas>
+              <div class="chart-tooltip" id="performanceTooltip" hidden></div>
+            </div>
+            <div class="chart-legend">
+              <span><i class="legend-dot value-dot"></i>Account value</span>
+              <span><i class="legend-dot flow-dot"></i>External cash flow</span>
+            </div>
+            <p class="data-note" id="historyNote"></p>
+          </section>
+
+          <section class="two-column">
+            <article class="panel">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Risk</p>
+                  <h2>Drawdown</h2>
+                </div>
+                <span class="quiet-stat" id="volatilityValue">Volatility —</span>
+              </div>
+              <div class="chart-wrap compact-chart">
+                <canvas
+                  id="drawdownChart"
+                  role="img"
+                  aria-label="Portfolio drawdown over time"
+                ></canvas>
+                <div class="chart-tooltip" id="drawdownTooltip" hidden></div>
+              </div>
+              <div class="risk-strip">
+                <div><span>Sharpe</span><strong id="sharpeValue">—</strong></div>
+                <div><span>Positive days</span><strong id="positiveDays">0</strong></div>
+                <div><span>Negative days</span><strong id="negativeDays">0</strong></div>
+              </div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Allocation</p>
+                  <h2>Where the money is</h2>
+                </div>
+              </div>
+              <div class="allocation-layout">
+                <div
+                  class="allocation-ring"
+                  id="allocationRing"
+                  role="img"
+                  aria-label="Portfolio allocation"
+                >
+                  <div>
+                    <span>Invested</span>
+                    <strong id="investedValue">₹0</strong>
+                  </div>
+                </div>
+                <ol class="allocation-list" id="allocationList"></ol>
+              </div>
+            </article>
+          </section>
+
+          <section class="two-column data-panels">
+            <article class="panel">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Capital</p>
+                  <h2>Cash flows</h2>
+                </div>
+                <strong class="quiet-stat" id="netContributions">₹0 net</strong>
+              </div>
+              <div class="cashflow-list" id="cashflowList"></div>
+            </article>
+
+            <article class="panel account-breakdown">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">Latest snapshot</p>
+                  <h2>Account breakdown</h2>
+                </div>
+              </div>
+              <dl>
+                <div>
+                  <dt>Current cash balance</dt>
+                  <dd id="cashBalance">₹0</dd>
+                </div>
+                <div>
+                  <dt>Settled holdings</dt>
+                  <dd id="settledHoldings">₹0</dd>
+                </div>
+                <div>
+                  <dt>Today's CNC positions</dt>
+                  <dd id="sameDayPositions">₹0</dd>
+                </div>
+                <div>
+                  <dt>Orders / trades</dt>
+                  <dd id="orderTradeCount">0 / 0</dd>
+                </div>
+              </dl>
+            </article>
+          </section>
+
+          <section class="panel table-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Portfolio</p>
+                <h2>Current securities</h2>
+              </div>
+              <span class="quiet-stat" id="assetCount">0 securities</span>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Security</th>
+                    <th>Status</th>
+                    <th class="numeric">Quantity</th>
+                    <th class="numeric">Last price</th>
+                    <th class="numeric">Value</th>
+                    <th class="numeric">P&amp;L</th>
+                  </tr>
+                </thead>
+                <tbody id="assetsTable"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel table-panel">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">Activity</p>
+                <h2>Recent trades</h2>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Security</th>
+                    <th>Side</th>
+                    <th class="numeric">Quantity</th>
+                    <th class="numeric">Execution price</th>
+                    <th class="numeric">Time</th>
+                  </tr>
+                </thead>
+                <tbody id="tradesTable"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <section class="error-card" id="errorState" hidden>
+          <p class="eyebrow">Dashboard unavailable</p>
+          <h1>Portfolio data could not be loaded.</h1>
+          <p id="errorMessage">Please try again in a moment.</p>
+          <button type="button" id="retryButton">Retry</button>
+        </section>
+      </main>
+
+      <footer>
+        <span>Read-only analytics · Updated from the daily Kite ledger</span>
+        <span>Returns exclude final brokerage, taxes and statutory charges.</span>
+      </footer>
+    </div>
+  </body>
+</html>

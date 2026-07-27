@@ -1,0 +1,19 @@
+[Unit]
+Description=Private portfolio analytics dashboard
+Wants=network-online.target
+After=network-online.target daily-ledger.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/signal-streaming
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/signal-streaming/.venv/bin/python -m signal_streaming.dashboard_server --host 127.0.0.1 --port 8772 --ledger-dir /opt/signal-streaming/ledger --static-dir /opt/signal-streaming/dashboard/static
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

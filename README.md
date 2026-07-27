@@ -12,6 +12,7 @@ It supports:
 - duplicate-signal protection;
 - compact Telegram result notifications;
 - a daily holdings, funds, positions, orders and trades ledger;
+- a private portfolio analytics dashboard with XIRR and drawdown;
 - systemd services and an end-of-day timer;
 - one-command installation on Ubuntu/Debian.
 
@@ -32,7 +33,8 @@ VPS receiver ───────────────► holdings reconcili
   │
   ├── Telegram notifications
   ├── signal_execution_history.csv
-  └── daily ledger timer
+  ├── daily ledger timer
+  └── private analytics dashboard
 ```
 
 ## Requirements
@@ -326,6 +328,41 @@ sudo systemctl start daily-ledger.service
 sudo journalctl -u daily-ledger.service -n 100 --no-pager
 ```
 
+## Portfolio analytics dashboard
+
+`portfolio-dashboard.service` reads the ledger without trading permissions and
+serves a read-only dashboard on `127.0.0.1:8772`. It includes:
+
+- portfolio value and cash-flow markers;
+- absolute return, profit and XIRR;
+- drawdown, annualised volatility and Sharpe ratio;
+- cash, settled holdings and same-day CNC allocation;
+- current securities, market P&L and recent trades.
+
+Kite intraday pay-ins and payouts are detected from each raw daily snapshot.
+For older deposits or withdrawals that are not present in the raw snapshots,
+copy the example file and add the missing dated cash flows:
+
+```bash
+cp dashboard/manual_cashflows.example.csv ledger/manual_cashflows.csv
+chmod 600 ledger/manual_cashflows.csv
+```
+
+XIRR is shown only when the ledger contains an investment cash flow and a
+portfolio value on a later date. A same-day deposit and snapshot do not have an
+honest annualised return, so the dashboard displays “not enough history”.
+
+Keep port `8772` bound to loopback. For temporary private access, use an SSH
+tunnel:
+
+```bash
+ssh -L 8772:127.0.0.1:8772 YOUR_VPS
+```
+
+Then open `http://127.0.0.1:8772`. For persistent browser access, place the
+service behind authenticated HTTPS. An Nginx starting point is provided at
+`nginx/portfolio-dashboard.conf.example`.
+
 ## Operations
 
 ```bash
@@ -334,6 +371,7 @@ sudo journalctl -u trading-signal-receiver.service -f
 sudo systemctl restart trading-signal-receiver.service
 sudo systemctl list-timers daily-ledger.timer
 sudo systemctl list-timers kite-autologin.timer
+sudo systemctl status portfolio-dashboard.service
 sudo /opt/signal-streaming/scripts/show_status.sh
 ```
 

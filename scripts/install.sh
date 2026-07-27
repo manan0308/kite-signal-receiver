@@ -69,10 +69,16 @@ install -d -m 0700 "${INSTALL_DIR}"
 install -d -m 0755 "${INSTALL_DIR}/signal_streaming"
 install -d -m 0755 "${INSTALL_DIR}/examples"
 install -d -m 0755 "${INSTALL_DIR}/scripts"
+install -d -m 0755 "${INSTALL_DIR}/dashboard/static"
 cp -R "${SOURCE_DIR}/signal_streaming/." \
   "${INSTALL_DIR}/signal_streaming/"
 cp -R "${SOURCE_DIR}/examples/." "${INSTALL_DIR}/examples/"
 cp -R "${SOURCE_DIR}/scripts/." "${INSTALL_DIR}/scripts/"
+cp -R "${SOURCE_DIR}/dashboard/static/." \
+  "${INSTALL_DIR}/dashboard/static/"
+install -m 0644 \
+  "${SOURCE_DIR}/dashboard/manual_cashflows.example.csv" \
+  "${INSTALL_DIR}/dashboard/manual_cashflows.example.csv"
 install -m 0644 "${SOURCE_DIR}/sender_config.example.json" \
   "${INSTALL_DIR}/sender_config.example.json"
 
@@ -143,16 +149,22 @@ install -m 0644 \
 install -m 0644 \
   "${SOURCE_DIR}/systemd/kite-autologin.timer" \
   /etc/systemd/system/kite-autologin.timer
+install -m 0644 \
+  "${SOURCE_DIR}/systemd/portfolio-dashboard.service" \
+  /etc/systemd/system/portfolio-dashboard.service
 
 systemctl daemon-reload
 systemctl enable --now trading-signal-receiver.service
 systemctl enable --now daily-ledger.timer
 systemctl enable --now kite-autologin.timer
+systemctl enable --now portfolio-dashboard.service
 
 echo
 echo "Installation complete."
 echo "Receiver: ws://YOUR_VPS_IP:8765/ws/signals"
 echo "Shared signal key is stored in ${INSTALL_DIR}/receiver_config.json."
 echo "Live orders enabled: ${ENABLE_LIVE_ORDERS}"
+echo "Dashboard backend: http://127.0.0.1:8772"
 echo
 echo "If UFW is enabled, restrict port 8765 to the sender's fixed IP."
+echo "Keep port 8772 private and publish it only through authenticated HTTPS."
