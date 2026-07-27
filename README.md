@@ -7,7 +7,7 @@ It supports:
 
 - exact manual `BUY` and `SELL` instructions;
 - target-portfolio reconciliation;
-- one headless Kite login every day at 9:16 AM Asia/Kolkata;
+- one headless Kite login every day at 9:00 AM Asia/Kolkata;
 - dry-run and live modes;
 - duplicate-signal protection;
 - compact Telegram result notifications;
@@ -23,7 +23,7 @@ It supports:
 ## Architecture
 
 ```text
-9:16 AM timer ──► Kite login ──► daily access token
+9:00 AM timer ──► Kite login ──► daily access token
                                   │
 Sender                            │
   │ authenticated WebSocket signal
@@ -64,7 +64,7 @@ The installer prompts privately for:
 5. TOTP seed
 
 It generates a strong shared WebSocket key when one isn't supplied, tests
-headless Kite login, installs systemd units, schedules the daily 9:16 AM login
+headless Kite login, installs systemd units, schedules the daily 9:00 AM login
 and starts the receiver.
 
 Secrets are stored under `/opt/signal-streaming` with mode `600`.
@@ -239,7 +239,7 @@ does not automatically reduce or retry them.
 
 ## Daily Kite login
 
-`kite-autologin.timer` signs in once every day at 9:16 AM Asia/Kolkata. Signals
+`kite-autologin.timer` signs in once every day at 9:00 AM Asia/Kolkata. Signals
 and the end-of-day ledger reuse that access token; they do not launch Chrome or
 repeat TOTP login.
 

@@ -1,8 +1,8 @@
 [Unit]
-Description=Refresh the Kite session daily at 9:16 AM IST
+Description=Refresh the Kite session daily at 9:00 AM IST
 
 [Timer]
-OnCalendar=*-*-* 09:16:00 Asia/Kolkata
+OnCalendar=*-*-* 09:00:00 Asia/Kolkata
 Persistent=true
 AccuracySec=15s
 Unit=kite-autologin.service
