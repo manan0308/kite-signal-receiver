@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from kiteconnect import KiteConnect
 
 from signal_streaming.telegram_notifier import format_date_long, notify
-from signal_streaming.vps_autologin import autologin, read_credentials
+from signal_streaming.vps_autologin import read_credentials
 
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -303,15 +303,7 @@ def capture_daily_ledger(
         snapshot_date = now_ist.date().isoformat()
         snapshot_at = now_utc.isoformat()
 
-        notify(
-            "Preparing the daily account ledger\n\n"
-            f"Ledger date: {format_date_long(snapshot_date)}\n"
-            "Jarvis is refreshing the Kite session and reading the account "
-            "records."
-        )
-
         try:
-            autologin(api_key_file, access_token_file, headless=True)
             api_key, _, _, _, _ = read_credentials(api_key_file)
             access_token = access_token_file.read_text(
                 encoding="utf-8"

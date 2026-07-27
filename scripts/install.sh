@@ -137,10 +137,17 @@ install -m 0644 \
 install -m 0644 \
   "${SOURCE_DIR}/systemd/daily-ledger.timer" \
   /etc/systemd/system/daily-ledger.timer
+install -m 0644 \
+  "${SOURCE_DIR}/systemd/kite-autologin.service" \
+  /etc/systemd/system/kite-autologin.service
+install -m 0644 \
+  "${SOURCE_DIR}/systemd/kite-autologin.timer" \
+  /etc/systemd/system/kite-autologin.timer
 
 systemctl daemon-reload
 systemctl enable --now trading-signal-receiver.service
 systemctl enable --now daily-ledger.timer
+systemctl enable --now kite-autologin.timer
 
 echo
 echo "Installation complete."

@@ -7,10 +7,10 @@ It supports:
 
 - exact manual `BUY` and `SELL` instructions;
 - target-portfolio reconciliation;
-- headless Kite login with password and TOTP before each real signal;
+- one headless Kite login every day at 9:16 AM Asia/Kolkata;
 - dry-run and live modes;
 - duplicate-signal protection;
-- Telegram lifecycle notifications;
+- compact Telegram result notifications;
 - a daily holdings, funds, positions, orders and trades ledger;
 - systemd services and an end-of-day timer;
 - one-command installation on Ubuntu/Debian.
@@ -23,10 +23,12 @@ It supports:
 ## Architecture
 
 ```text
-Sender
+9:16 AM timer ──► Kite login ──► daily access token
+                                  │
+Sender                            │
   │ authenticated WebSocket signal
-  ▼
-VPS receiver ──► Kite autologin ──► holdings reconciliation ──► Kite order
+  ▼                               ▼
+VPS receiver ───────────────► holdings reconciliation ──► Kite order
   │
   ├── Telegram notifications
   ├── signal_execution_history.csv
@@ -62,7 +64,8 @@ The installer prompts privately for:
 5. TOTP seed
 
 It generates a strong shared WebSocket key when one isn't supplied, tests
-headless Kite login, installs systemd units and starts the receiver.
+headless Kite login, installs systemd units, schedules the daily 9:16 AM login
+and starts the receiver.
 
 Secrets are stored under `/opt/signal-streaming` with mode `600`.
 
@@ -234,6 +237,23 @@ quotes. When quote permission is unavailable:
 Buy orders can therefore be rejected when cash is insufficient. The receiver
 does not automatically reduce or retry them.
 
+## Daily Kite login
+
+`kite-autologin.timer` signs in once every day at 9:16 AM Asia/Kolkata. Signals
+and the end-of-day ledger reuse that access token; they do not launch Chrome or
+repeat TOTP login.
+
+If today's token already exists, restarting the timer does not log in again.
+Force a manual recovery only when required:
+
+```bash
+sudo /opt/signal-streaming/.venv/bin/python \
+  -m signal_streaming.scheduled_login \
+  --api-key-file /opt/signal-streaming/api_key.txt \
+  --access-token-file /opt/signal-streaming/access_token.txt \
+  --force
+```
+
 ## Telegram notifications
 
 Create a Telegram bot with `@BotFather`, then set:
@@ -255,13 +275,19 @@ sudo /opt/signal-streaming/.venv/bin/python \
 sudo systemctl restart trading-signal-receiver.service
 ```
 
-Notifications cover signal receipt, duplicate rejection, login, planned
-orders, submission, failure, completion and ledger status. The bot token is
-never logged.
+Normal trading signals produce one final Telegram summary instead of separate
+receipt, login, planning, submission and completion messages. Duplicate or
+failed signals produce one warning. Test signals are acknowledged over the
+WebSocket without a Telegram message.
+
+The scheduled login produces one success or failure message when it actually
+refreshes the session. The daily ledger produces one completion or failure
+message. The bot token is never logged.
 
 ## Daily ledger
 
-At 4:05 PM Asia/Kolkata every weekday, `daily-ledger.timer` records:
+At 4:05 PM Asia/Kolkata every weekday, `daily-ledger.timer` reuses the daily
+Kite session and records:
 
 ```text
 /opt/signal-streaming/ledger/
@@ -291,6 +317,7 @@ sudo systemctl status trading-signal-receiver.service
 sudo journalctl -u trading-signal-receiver.service -f
 sudo systemctl restart trading-signal-receiver.service
 sudo systemctl list-timers daily-ledger.timer
+sudo systemctl list-timers kite-autologin.timer
 sudo /opt/signal-streaming/scripts/show_status.sh
 ```
 

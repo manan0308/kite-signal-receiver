@@ -13,7 +13,11 @@ from urllib.parse import parse_qs, urlparse
 from websockets.legacy.server import serve
 
 from signal_streaming.kite_executor import KiteSignalExecutor, load_json
-from signal_streaming.telegram_notifier import format_date_long, notify
+from signal_streaming.telegram_notifier import (
+    format_date_long,
+    format_trades,
+    notify,
+)
 
 
 def load_state(path: str | Path) -> dict:
@@ -45,6 +49,46 @@ def api_key_from_path(path: str) -> str | None:
 
 def request_path(path: str) -> str:
     return urlparse(path).path
+
+
+def signal_result_notification(
+    signal: dict,
+    result: dict,
+) -> str:
+    status = str(result.get("status", "unknown"))
+    attempted_orders = int(result.get("attempted_orders", 0) or 0)
+    action = format_trades(result.get("trades", {}))
+    signal_date = format_date_long(
+        signal.get("signal_date") or signal.get("created_at_utc")
+    )
+
+    if status == "dry_run":
+        title = "Signal checked in dry-run mode"
+        closing = "No order was sent to Kite."
+    elif attempted_orders == 0:
+        title = "No portfolio changes were needed"
+        closing = "The account already matches the requested positions."
+    elif status == "submitted":
+        title = "Order request sent to Kite"
+        closing = (
+            "Kite accepted the request. Confirm the final fill in the "
+            "Kite order book."
+        )
+    else:
+        title = "Order needs attention"
+        closing = (
+            "One or more order requests were not confirmed. No automatic "
+            "retry will be made."
+        )
+
+    return (
+        f"{title}\n\n"
+        f"{action}\n"
+        f"Date: {signal_date}\n"
+        f"Signal ID: {signal['signal_id']}\n"
+        f"Order attempts: {attempted_orders}\n"
+        f"{closing}"
+    )
 
 
 async def handle_signal(websocket, path: str, config: dict) -> None:
@@ -130,11 +174,7 @@ async def handle_signal(websocket, path: str, config: dict) -> None:
             signal_id = signal["signal_id"]
 
             if signal.get("message_type") == "test_signal" or signal.get("type") == "test_signal":
-                notify(
-                    "Test signal received\n\n"
-                    f"Signal ID: {signal_id}\n"
-                    "The connection is working. No order was created."
-                )
+                logging.info("Test signal acknowledged | %s", signal_id)
                 await websocket.send(json.dumps({
                     "status": "ok",
                     "message_type": "test_ack",
@@ -142,14 +182,6 @@ async def handle_signal(websocket, path: str, config: dict) -> None:
                     "received": signal,
                 }, sort_keys=True))
                 continue
-
-            notify(
-                "A trading signal has arrived\n\n"
-                f"Signal ID: {signal_id}\n"
-                f"Instruction type: {signal.get('type', 'Unknown')}\n"
-                "Signal date: "
-                f"{format_date_long(signal.get('signal_date') or signal.get('created_at_utc'))}"
-            )
 
             state = load_state(state_file)
             processed_ids = set(state.get("processed_signal_ids", []))
@@ -171,20 +203,16 @@ async def handle_signal(websocket, path: str, config: dict) -> None:
             state["processed_signal_ids"] = processed_ids[-500:]
             save_state(state_file, state)
 
-            notify(
-                "Signal processing is complete\n\n"
-                f"Signal ID: {signal_id}\n"
-                f"Result: {result.get('status', 'Unknown')}\n"
-                f"Order attempts: {result.get('attempted_orders', 0)}"
-            )
+            notify(signal_result_notification(signal, result))
             await websocket.send(json.dumps({"status": "ok", "result": result}, sort_keys=True))
         except Exception as exc:
             logging.exception("Signal handling failed")
             notify(
-                "The signal could not be processed\n\n"
+                "Signal processing failed\n\n"
+                f"Signal ID: {signal.get('signal_id', 'Unknown')}\n"
                 f"Reason category: {type(exc).__name__}\n"
-                "No automatic retry will be made. Please check the receiver "
-                "log on Jarvis."
+                "No order will be retried automatically. Check Kite and the "
+                "Jarvis receiver log."
             )
             await websocket.send(json.dumps({"status": "error", "error": str(exc)}))
 
@@ -208,12 +236,6 @@ async def run_server(config_path: str) -> None:
         await handle_signal(websocket, path, config)
 
     logging.info("Starting signal receiver on %s:%s%s", host, port, config.get("websocket_path", "/ws/signals"))
-    notify(
-        "The trading receiver is online\n\n"
-        f"It is listening securely on port {port}.\n"
-        "Live order execution is "
-        f"{'enabled' if bool(config.get('executor', {}).get('place_orders', False)) and not bool(config.get('executor', {}).get('dry_run', True)) else 'disabled'}."
-    )
     async with serve(
         handler,
         host,

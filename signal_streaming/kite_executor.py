@@ -12,9 +12,6 @@ from typing import Any, Mapping
 from kiteconnect import KiteConnect
 from kiteconnect.exceptions import PermissionException
 
-from signal_streaming.telegram_notifier import format_trades, notify
-
-
 def load_json(path: str | Path) -> dict[str, Any]:
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -28,23 +25,6 @@ class KiteSignalExecutor:
         self.place_orders = bool(self.executor_config.get("place_orders", False))
         self.scrips = list(config.get("asset_to_scrip", {}).values())
         self.scrips = self.scrips or ["GOLDBEES", "NIF100BEES", "MID150BEES", "HDFCSML250", "MON100"]
-
-    def _refresh_login(self) -> None:
-        from signal_streaming.vps_autologin import autologin
-
-        api_key_file = self.config.get("kite_api_key_file", "api_key.txt")
-        access_token_file = self.config.get("kite_access_token_file", "access_token.txt")
-        logging.info("Refreshing Kite access token on VPS before signal execution")
-        notify(
-            "Refreshing the Kite session\n\n"
-            "Jarvis is signing in securely before reading the account or "
-            "submitting an order."
-        )
-        autologin(api_key_file, access_token_file, headless=True)
-        notify(
-            "Kite sign-in completed\n\n"
-            "The account session is ready."
-        )
 
     def _kite(self) -> KiteConnect:
         api_key_file = self.config.get("kite_api_key_file", "api_key.txt")
@@ -122,14 +102,6 @@ class KiteSignalExecutor:
             symbol,
             quantity,
         )
-        notify(
-            "A manual order is ready\n\n"
-            f"Signal ID: {signal['signal_id']}\n"
-            f"Instruction: {transaction.title()} {symbol}\n"
-            f"Quantity: {quantity}\n"
-            f"Current holding: {current_symbol_qty}"
-        )
-
         live_enabled = self.place_orders and not self.dry_run
         attempted_orders = 0
         placed_orders: list[dict[str, Any]] = []
@@ -198,12 +170,6 @@ class KiteSignalExecutor:
 
     def _place_order(self, kite: KiteConnect, symbol: str, transaction: str, quantity: int) -> int:
         requested_qty = int(quantity)
-        notify(
-            "Submitting an order to Kite\n\n"
-            f"Instruction: {transaction.title()} {symbol}\n"
-            f"Quantity: {requested_qty}\n"
-            "The final fill status will be checked separately."
-        )
         try:
             kite.place_order(
                 tradingsymbol=symbol,
@@ -222,12 +188,6 @@ class KiteSignalExecutor:
                 symbol,
                 requested_qty,
             )
-            notify(
-                "Kite accepted the order request\n\n"
-                f"Instruction: {transaction.title()} {symbol}\n"
-                f"Quantity: {requested_qty}\n"
-                "Please confirm the final fill status in Kite."
-            )
             time.sleep(float(self.executor_config.get("order_pause_seconds", 10)))
             return requested_qty
         except Exception as exc:
@@ -239,14 +199,6 @@ class KiteSignalExecutor:
                 symbol,
                 requested_qty,
             )
-            notify(
-                "The order was not confirmed\n\n"
-                f"Instruction: {transaction.title()} {symbol}\n"
-                f"Quantity: {requested_qty}\n"
-                f"Reason category: {type(exc).__name__}\n"
-                "No automatic retry will be made. Check Kite before sending "
-                "another order."
-            )
             return 0
 
     def execute(self, signal: Mapping[str, Any]) -> dict[str, Any]:
@@ -254,7 +206,6 @@ class KiteSignalExecutor:
         if signal_type not in {"target_portfolio", "manual_order"}:
             raise ValueError(f"Unsupported signal type: {signal.get('type')}")
 
-        self._refresh_login()
         kite = self._kite()
         holdings = kite.holdings()
         if signal_type == "manual_order":
@@ -279,12 +230,6 @@ class KiteSignalExecutor:
         logging.info("Target positions: %s", target_positions)
         logging.info("Current positions: %s", current_positions)
         logging.info("Planned trades: %s", trades)
-        notify(
-            "The portfolio changes have been calculated\n\n"
-            f"Signal ID: {signal['signal_id']}\n"
-            f"Required action: {format_trades(trades)}"
-        )
-
         available_cash = self._available_cash(kite)
         attempted_orders = 0
         placed_orders: list[dict[str, Any]] = []
@@ -302,12 +247,6 @@ class KiteSignalExecutor:
                 logging.warning(
                     "Kite app has no live-quote permission; skipping cash "
                     "estimation and automatic LIQUIDCASE liquidation"
-                )
-                notify(
-                    "Live price information is unavailable\n\n"
-                    "The Kite Personal app does not provide live quotes. "
-                    "Orders will use the exact requested quantities, and "
-                    "automatic LIQUIDCASE liquidation will remain disabled."
                 )
             else:
                 estimated_cash_impact = 0.0

@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-import signal_streaming.kite_executor as executor_module
 from signal_streaming.kite_executor import KiteSignalExecutor
+from signal_streaming.scheduled_login import refresh_daily_session
 from signal_streaming.telegram_notifier import (
     format_date_long,
     format_trades,
 )
+from signal_streaming.vps_receiver import signal_result_notification
 
 
 class FakeKite:
@@ -59,10 +63,25 @@ class FormattingTests(unittest.TestCase):
             "Buy 100 units of NIF100BEES",
         )
 
+    def test_compact_signal_notification(self) -> None:
+        message = signal_result_notification(
+            {
+                "signal_id": "manual-buy-1",
+                "created_at_utc": "2026-07-27T04:44:01+00:00",
+            },
+            {
+                "status": "submitted",
+                "attempted_orders": 1,
+                "trades": {"GOLDBEES": 1},
+            },
+        )
+        self.assertIn("Order request sent to Kite", message)
+        self.assertIn("Buy 1 unit of GOLDBEES", message)
+        self.assertIn("27th July, 2026 (Monday)", message)
+
 
 class ManualOrderTests(unittest.TestCase):
     def setUp(self) -> None:
-        executor_module.notify = lambda message: True
         self.fake = FakeKite()
         config = {
             "asset_to_scrip": {"NIFTYLC": "NIF100BEES"},
@@ -73,7 +92,6 @@ class ManualOrderTests(unittest.TestCase):
             },
         }
         self.executor = KiteSignalExecutor(config)
-        self.executor._refresh_login = lambda: None
         self.executor._kite = lambda: self.fake
         self.executor._append_execution_log = lambda row: None
 
@@ -105,6 +123,22 @@ class ManualOrderTests(unittest.TestCase):
                 }
             )
         self.assertEqual(self.fake.orders, [])
+
+
+class ScheduledLoginTests(unittest.TestCase):
+    def test_current_token_skips_duplicate_login(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            token_path = Path(directory) / "access_token.txt"
+            token_path.write_text("current-token", encoding="utf-8")
+            with patch(
+                "signal_streaming.scheduled_login.autologin"
+            ) as autologin:
+                outcome = refresh_daily_session(
+                    Path(directory) / "api_key.txt",
+                    token_path,
+                )
+            self.assertEqual(outcome, "already_current")
+            autologin.assert_not_called()
 
 
 if __name__ == "__main__":
