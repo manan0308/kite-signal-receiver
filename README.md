@@ -161,7 +161,14 @@ Manual orders are:
 - rejected when quantity is not a positive integer;
 - prevented from selling more than the current holding;
 - attempted once only to avoid duplicate orders after uncertain network
-  responses.
+  responses;
+- checked against Kite's order history so Telegram distinguishes filled,
+  rejected, pending and uncertain requests.
+
+If the sender disconnects after an order attempt, the execution result remains
+authoritative and Jarvis logs the missed acknowledgement without sending a
+false “signal processing failed” alert. Replayed signal IDs are still blocked,
+but routine duplicate retries are logged rather than sent to Telegram.
 
 Regular market orders are rejected outside market hours. AMO is not enabled.
 
@@ -313,13 +320,14 @@ value and market P&L. The account value for the supported CNC workflow is:
 settled holdings at Kite last price
 + same-day net CNC purchases at Kite last price
 + current equity live balance
++ cash temporarily blocked for T1 sales or open CNC buy orders
 ```
 
 This avoids showing zero on days when newly bought CNC securities are still in
 Kite positions and have not moved into holdings. `used_quantity` is removed
-from settled holdings so same-day sales are not double-counted. The 4:05 PM
-Telegram summary reports the same account value, components, market P&L,
-orders and trades.
+from settled quantity only; T1 quantity is already net and is not reduced a
+second time. The 4:05 PM Telegram summary reports the same account value,
+components, market P&L, orders and trades.
 
 Run it manually:
 
@@ -340,6 +348,8 @@ serves a read-only dashboard on `127.0.0.1:8772`. It includes:
 - current securities, market P&L and recent trades.
 
 Kite intraday pay-ins and payouts are detected from each raw daily snapshot.
+Large overnight opening-balance resets are treated as inferred withdrawals and
+labelled as such; this handles withdrawals made between daily snapshots.
 For older deposits or withdrawals that are not present in the raw snapshots,
 copy the example file and add the missing dated cash flows:
 

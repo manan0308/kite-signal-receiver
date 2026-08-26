@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from signal_streaming.daily_ledger import (
+    _holding_row,
     calculate_account_value,
     capture_daily_ledger,
 )
@@ -49,6 +50,33 @@ class FakeKite:
             )
         )
         return "mock-order-id"
+
+    def order_history(self, order_id: str) -> list[dict]:
+        return [
+            {
+                "order_id": order_id,
+                "status": "COMPLETE",
+                "filled_quantity": self.orders[-1][2],
+                "pending_quantity": 0,
+                "average_price": 100,
+            }
+        ]
+
+
+class FakeRejectedKite(FakeKite):
+    def order_history(self, order_id: str) -> list[dict]:
+        return [
+            {
+                "order_id": order_id,
+                "status": "REJECTED",
+                "filled_quantity": 0,
+                "pending_quantity": self.orders[-1][2],
+                "status_message": (
+                    "This order was placed outside the circuit limits of "
+                    "219.37 - 329.05."
+                ),
+            }
+        ]
 
 
 class FakeLedgerKite:
@@ -159,12 +187,12 @@ class FormattingTests(unittest.TestCase):
                 "created_at_utc": "2026-07-27T04:44:01+00:00",
             },
             {
-                "status": "submitted",
+                "status": "completed",
                 "attempted_orders": 1,
                 "trades": {"GOLDBEES": 1},
             },
         )
-        self.assertIn("Order request sent to Kite", message)
+        self.assertIn("Order filled in Kite", message)
         self.assertIn("Buy 1 unit of GOLDBEES", message)
         self.assertIn("27th July, 2026 (Monday)", message)
 
@@ -173,6 +201,21 @@ class FormattingTests(unittest.TestCase):
             calculate_account_value(1_000, 500, 250.25),
             1_750.25,
         )
+
+    def test_t1_quantity_is_not_reduced_twice(self) -> None:
+        row = _holding_row(
+            {
+                "tradingsymbol": "GOLDBEES",
+                "quantity": 0,
+                "t1_quantity": 33,
+                "used_quantity": 6,
+                "last_price": 100,
+            },
+            "2026-07-29",
+            "2026-07-29T10:35:00+00:00",
+        )
+        self.assertEqual(row["net_quantity"], 33)
+        self.assertEqual(row["market_value"], 3_300)
 
 
 class ManualOrderTests(unittest.TestCase):
@@ -200,7 +243,7 @@ class ManualOrderTests(unittest.TestCase):
                 "quantity": 100,
             }
         )
-        self.assertEqual(result["status"], "submitted")
+        self.assertEqual(result["status"], "completed")
         self.assertEqual(
             self.fake.orders,
             [("BUY", "NIF100BEES", 100)],
@@ -218,6 +261,33 @@ class ManualOrderTests(unittest.TestCase):
                 }
             )
         self.assertEqual(self.fake.orders, [])
+
+    def test_broker_rejection_is_reported(self) -> None:
+        fake = FakeRejectedKite()
+        self.executor._kite = lambda: fake
+        result = self.executor.execute(
+            {
+                "type": "manual_order",
+                "signal_id": "test-rejected",
+                "symbol": "NIF100BEES",
+                "transaction_type": "BUY",
+                "quantity": 1,
+            }
+        )
+        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(
+            result["placed_orders"][0]["broker_status"],
+            "REJECTED",
+        )
+        message = signal_result_notification(
+            {
+                "signal_id": "test-rejected",
+                "created_at_utc": "2026-08-25T09:40:52+00:00",
+            },
+            result,
+        )
+        self.assertIn("Kite rejected the order", message)
+        self.assertIn("circuit limits", message)
 
 
 class ScheduledLoginTests(unittest.TestCase):

@@ -12,6 +12,10 @@ from typing import Any, Mapping
 from kiteconnect import KiteConnect
 from kiteconnect.exceptions import PermissionException
 
+
+TERMINAL_ORDER_STATUSES = {"COMPLETE", "REJECTED", "CANCELLED"}
+
+
 def load_json(path: str | Path) -> dict[str, Any]:
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -108,25 +112,14 @@ class KiteSignalExecutor:
 
         if live_enabled:
             attempted_orders = 1
-            placed_quantity = self._place_order(
+            placed_order = self._place_order(
                 kite,
                 symbol,
                 transaction,
                 quantity,
             )
-            placed_orders.append(
-                {
-                    "symbol": symbol,
-                    "transaction": transaction,
-                    "requested_qty": quantity,
-                    "placed_qty": placed_quantity,
-                }
-            )
-            status = (
-                "submitted"
-                if placed_quantity == quantity
-                else "partial_or_failed"
-            )
+            placed_orders.append(placed_order)
+            status = self._execution_status(placed_orders)
         else:
             status = "dry_run"
 
@@ -168,10 +161,52 @@ class KiteSignalExecutor:
                 writer.writeheader()
             writer.writerow(row)
 
-    def _place_order(self, kite: KiteConnect, symbol: str, transaction: str, quantity: int) -> int:
+    def _execution_status(
+        self,
+        placed_orders: list[dict[str, Any]],
+    ) -> str:
+        if not placed_orders:
+            return "submitted"
+        statuses = {
+            str(order.get("broker_status", "UNKNOWN")).upper()
+            for order in placed_orders
+        }
+        if statuses == {"COMPLETE"} and all(
+            int(order.get("filled_qty", 0) or 0)
+            == int(order.get("requested_qty", 0) or 0)
+            for order in placed_orders
+        ):
+            return "completed"
+        if statuses == {"REJECTED"}:
+            return "rejected"
+        if statuses == {"SUBMISSION_UNCERTAIN"}:
+            return "uncertain"
+        if statuses & {"REJECTED", "CANCELLED", "SUBMISSION_UNCERTAIN"} or any(
+            int(order.get("filled_qty", 0) or 0) > 0
+            for order in placed_orders
+        ):
+            return "partial_or_failed"
+        if statuses & {
+            "OPEN",
+            "TRIGGER PENDING",
+            "VALIDATION PENDING",
+            "PUT ORDER REQ RECEIVED",
+            "AMO REQ RECEIVED",
+        }:
+            return "pending"
+        return "submitted"
+
+    def _place_order(
+        self,
+        kite: KiteConnect,
+        symbol: str,
+        transaction: str,
+        quantity: int,
+    ) -> dict[str, Any]:
         requested_qty = int(quantity)
+        order_id: str | None = None
         try:
-            kite.place_order(
+            order_id = str(kite.place_order(
                 tradingsymbol=symbol,
                 exchange=kite.EXCHANGE_NSE,
                 transaction_type=transaction,
@@ -181,15 +216,80 @@ class KiteSignalExecutor:
                 product=kite.PRODUCT_CNC,
                 validity=kite.VALIDITY_DAY,
                 market_protection=-1,
-            )
+            ))
             logging.info(
-                "Order submitted | %s | %s | qty=%s",
+                "Order request accepted by Kite | %s | %s | qty=%s | "
+                "order_id=%s",
                 transaction,
                 symbol,
                 requested_qty,
+                order_id,
             )
-            time.sleep(float(self.executor_config.get("order_pause_seconds", 10)))
-            return requested_qty
+
+            timeout = max(
+                float(
+                    self.executor_config.get(
+                        "order_status_timeout_seconds",
+                        3,
+                    )
+                ),
+                0,
+            )
+            poll_interval = max(
+                float(
+                    self.executor_config.get(
+                        "order_status_poll_seconds",
+                        0.4,
+                    )
+                ),
+                0.1,
+            )
+            deadline = time.monotonic() + timeout
+            final: dict[str, Any] = {}
+            while True:
+                history = kite.order_history(order_id)
+                if history:
+                    final = history[-1]
+                broker_status = str(
+                    final.get("status", "SUBMITTED_UNKNOWN")
+                ).upper()
+                if broker_status in TERMINAL_ORDER_STATUSES:
+                    break
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(poll_interval)
+
+            result = {
+                "order_id": order_id,
+                "symbol": symbol,
+                "transaction": transaction,
+                "requested_qty": requested_qty,
+                "filled_qty": int(final.get("filled_quantity", 0) or 0),
+                "pending_qty": int(
+                    final.get("pending_quantity", requested_qty) or 0
+                ),
+                "broker_status": str(
+                    final.get("status", "SUBMITTED_UNKNOWN")
+                ).upper(),
+                "status_message": str(
+                    final.get("status_message")
+                    or final.get("status_message_raw")
+                    or ""
+                )[:500],
+                "average_price": float(
+                    final.get("average_price", 0) or 0
+                ),
+            }
+            logging.info(
+                "Kite order status | %s | %s | requested=%s | filled=%s | "
+                "status=%s",
+                transaction,
+                symbol,
+                requested_qty,
+                result["filled_qty"],
+                result["broker_status"],
+            )
+            return result
         except Exception as exc:
             # Never retry an uncertain order automatically; the broker may have
             # accepted it even if the response was interrupted.
@@ -199,7 +299,17 @@ class KiteSignalExecutor:
                 symbol,
                 requested_qty,
             )
-            return 0
+            return {
+                "order_id": order_id or "",
+                "symbol": symbol,
+                "transaction": transaction,
+                "requested_qty": requested_qty,
+                "filled_qty": 0,
+                "pending_qty": requested_qty,
+                "broker_status": "SUBMISSION_UNCERTAIN",
+                "status_message": type(exc).__name__,
+                "average_price": 0.0,
+            }
 
     def execute(self, signal: Mapping[str, Any]) -> dict[str, Any]:
         signal_type = signal.get("type")
@@ -280,9 +390,22 @@ class KiteSignalExecutor:
                 qty_to_sell = min(liquid_qty, math.ceil(cash_gap / liquid_sell_price))
                 if qty_to_sell > 0:
                     attempted_orders += 1
-                    filled = self._place_order(kite, "LIQUIDCASE", kite.TRANSACTION_TYPE_SELL, qty_to_sell)
-                    placed_orders.append({"symbol": "LIQUIDCASE", "transaction": "SELL", "requested_qty": qty_to_sell, "placed_qty": filled})
-                    time.sleep(float(self.executor_config.get("settlement_wait_seconds", 10)))
+                    order_result = self._place_order(
+                        kite,
+                        "LIQUIDCASE",
+                        kite.TRANSACTION_TYPE_SELL,
+                        qty_to_sell,
+                    )
+                    placed_orders.append(order_result)
+                    if order_result["broker_status"] == "COMPLETE":
+                        time.sleep(
+                            float(
+                                self.executor_config.get(
+                                    "settlement_wait_seconds",
+                                    10,
+                                )
+                            )
+                        )
             else:
                 logging.warning("Cash deficit but no LIQUIDCASE quantity is available")
 
@@ -292,23 +415,19 @@ class KiteSignalExecutor:
                     continue
                 transaction = kite.TRANSACTION_TYPE_BUY if qty_diff > 0 else kite.TRANSACTION_TYPE_SELL
                 attempted_orders += 1
-                filled = self._place_order(kite, symbol, transaction, abs(qty_diff))
-                placed_orders.append({
-                    "symbol": symbol,
-                    "transaction": transaction,
-                    "requested_qty": abs(qty_diff),
-                    "placed_qty": filled,
-                })
+                placed_orders.append(
+                    self._place_order(
+                        kite,
+                        symbol,
+                        transaction,
+                        abs(qty_diff),
+                    )
+                )
 
         if not live_enabled:
             status = "dry_run"
-        elif any(
-            order["placed_qty"] != order["requested_qty"]
-            for order in placed_orders
-        ):
-            status = "partial_or_failed"
         else:
-            status = "submitted"
+            status = self._execution_status(placed_orders)
         result = {
             "status": status,
             "signal_id": signal["signal_id"],

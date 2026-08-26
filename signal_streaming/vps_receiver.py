@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from websockets.legacy.server import serve
+from websockets.exceptions import ConnectionClosed
 
 from signal_streaming.kite_executor import KiteSignalExecutor, load_json
 from signal_streaming.telegram_notifier import (
@@ -62,17 +63,47 @@ def signal_result_notification(
         signal.get("signal_date") or signal.get("created_at_utc")
     )
 
+    placed_orders = result.get("placed_orders", []) or []
+    rejected_reasons = [
+        str(order.get("status_message", "")).strip()
+        for order in placed_orders
+        if str(order.get("broker_status", "")).upper() == "REJECTED"
+        and str(order.get("status_message", "")).strip()
+    ]
+
     if status == "dry_run":
         title = "Signal checked in dry-run mode"
         closing = "No order was sent to Kite."
     elif attempted_orders == 0:
         title = "No portfolio changes were needed"
         closing = "The account already matches the requested positions."
+    elif status == "completed":
+        title = "Order filled in Kite"
+        closing = "Kite confirms the requested quantity was filled."
+    elif status == "rejected":
+        title = "Kite rejected the order"
+        closing = (
+            rejected_reasons[0]
+            if rejected_reasons
+            else "Kite rejected the request without a detailed reason."
+        )
+    elif status == "pending":
+        title = "Order is pending in Kite"
+        closing = (
+            "The order is still open and may fill later. Check the Kite "
+            "order book before taking another action."
+        )
     elif status == "submitted":
         title = "Order request sent to Kite"
         closing = (
-            "Kite accepted the request. Confirm the final fill in the "
-            "Kite order book."
+            "Kite accepted the request, but the final exchange status was "
+            "not available yet. Confirm it in the Kite order book."
+        )
+    elif status == "uncertain":
+        title = "Order status could not be confirmed"
+        closing = (
+            "Jarvis could not confirm whether Kite accepted the request. "
+            "It will not retry automatically; check the Kite order book."
         )
     else:
         title = "Order needs attention"
@@ -89,6 +120,17 @@ def signal_result_notification(
         f"Order attempts: {attempted_orders}\n"
         f"{closing}"
     )
+
+
+async def send_json_safely(websocket, payload: dict) -> bool:
+    try:
+        await websocket.send(json.dumps(payload, sort_keys=True))
+        return True
+    except ConnectionClosed:
+        logging.warning(
+            "Sender disconnected before acknowledgement could be delivered"
+        )
+        return False
 
 
 async def handle_signal(websocket, path: str, config: dict) -> None:
@@ -118,13 +160,9 @@ async def handle_signal(websocket, path: str, config: dict) -> None:
     async for raw_message in websocket:
         if len(raw_message.encode("utf-8")) > max_message_size:
             logging.warning("Oversized signal message rejected")
-            await websocket.send(
-                json.dumps(
-                    {
-                        "status": "error",
-                        "error": "Message too large",
-                    }
-                )
+            await send_json_safely(
+                websocket,
+                {"status": "error", "error": "Message too large"},
             )
             continue
 
@@ -134,13 +172,9 @@ async def handle_signal(websocket, path: str, config: dict) -> None:
             message_times.popleft()
         if len(message_times) >= max_messages_per_minute:
             logging.warning("Signal rate limit exceeded")
-            await websocket.send(
-                json.dumps(
-                    {
-                        "status": "error",
-                        "error": "Rate limit exceeded",
-                    }
-                )
+            await send_json_safely(
+                websocket,
+                {"status": "error", "error": "Rate limit exceeded"},
             )
             continue
         message_times.append(now)
@@ -149,24 +183,16 @@ async def handle_signal(websocket, path: str, config: dict) -> None:
             signal = json.loads(raw_message)
         except json.JSONDecodeError:
             logging.warning("Invalid JSON signal rejected")
-            await websocket.send(
-                json.dumps(
-                    {
-                        "status": "error",
-                        "error": "Invalid JSON",
-                    }
-                )
+            await send_json_safely(
+                websocket,
+                {"status": "error", "error": "Invalid JSON"},
             )
             continue
         if not isinstance(signal, dict):
             logging.warning("Non-object JSON signal rejected")
-            await websocket.send(
-                json.dumps(
-                    {
-                        "status": "error",
-                        "error": "Signal must be a JSON object",
-                    }
-                )
+            await send_json_safely(
+                websocket,
+                {"status": "error", "error": "Signal must be a JSON object"},
             )
             continue
 
@@ -175,24 +201,23 @@ async def handle_signal(websocket, path: str, config: dict) -> None:
 
             if signal.get("message_type") == "test_signal" or signal.get("type") == "test_signal":
                 logging.info("Test signal acknowledged | %s", signal_id)
-                await websocket.send(json.dumps({
+                await send_json_safely(websocket, {
                     "status": "ok",
                     "message_type": "test_ack",
                     "signal_id": signal_id,
                     "received": signal,
-                }, sort_keys=True))
+                })
                 continue
 
             state = load_state(state_file)
             processed_ids = set(state.get("processed_signal_ids", []))
 
             if signal_id in processed_ids and not allow_replay:
-                notify(
-                    "Duplicate signal ignored\n\n"
-                    f"Signal ID: {signal_id}\n"
-                    "This signal was already processed, so no action was taken."
+                logging.info("Duplicate signal ignored | %s", signal_id)
+                await send_json_safely(
+                    websocket,
+                    {"status": "duplicate", "signal_id": signal_id},
                 )
-                await websocket.send(json.dumps({"status": "duplicate", "signal_id": signal_id}))
                 continue
 
             executor = KiteSignalExecutor(config)
@@ -204,7 +229,10 @@ async def handle_signal(websocket, path: str, config: dict) -> None:
             save_state(state_file, state)
 
             notify(signal_result_notification(signal, result))
-            await websocket.send(json.dumps({"status": "ok", "result": result}, sort_keys=True))
+            await send_json_safely(
+                websocket,
+                {"status": "ok", "result": result},
+            )
         except Exception as exc:
             logging.exception("Signal handling failed")
             notify(
@@ -214,7 +242,10 @@ async def handle_signal(websocket, path: str, config: dict) -> None:
                 "No order will be retried automatically. Check Kite and the "
                 "Jarvis receiver log."
             )
-            await websocket.send(json.dumps({"status": "error", "error": str(exc)}))
+            await send_json_safely(
+                websocket,
+                {"status": "error", "error": str(exc)},
+            )
 
 
 async def run_server(config_path: str) -> None:

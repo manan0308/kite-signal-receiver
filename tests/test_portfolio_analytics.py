@@ -95,6 +95,169 @@ class PortfolioAnalyticsTests(unittest.TestCase):
                 {"ETF1", "Cash"},
             )
 
+    def test_blocked_cash_and_overnight_withdrawal_are_corrected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            ledger_dir = Path(directory)
+            raw_dir = ledger_dir / "raw"
+            raw_dir.mkdir()
+            (ledger_dir / "daily_account_summary.csv").write_text(
+                "schema_version,snapshot_date_ist,snapshot_at_utc,"
+                "market_value,same_day_cnc_market_value,market_pnl_today,"
+                "equity_live_balance,account_value,orders_count,trades_count\n"
+                "3,2026-08-07,2026-08-07T10:35:00+00:00,"
+                "16782.4,0,125.12,10529.3,27311.7,1,0\n"
+                "3,2026-08-10,2026-08-10T10:35:00+00:00,"
+                "16941.52,747.48,157.64,15936.4,33625.4,2,1\n"
+                "3,2026-08-14,2026-08-14T10:35:00+00:00,"
+                "15763.86,0,-53.04,29855.46,45619.32,4,1\n",
+                encoding="utf-8",
+            )
+
+            common_positions = {"net": [], "day": []}
+            (raw_dir / "2026-08-07.json").write_text(
+                json.dumps(
+                    {
+                        "snapshot_date_ist": "2026-08-07",
+                        "summary": {"account_value": 27_311.7},
+                        "holdings": [
+                            {
+                                "tradingsymbol": "GOLDBEES",
+                                "quantity": 136,
+                                "t1_quantity": 0,
+                                "used_quantity": 0,
+                                "last_price": 123.4,
+                            }
+                        ],
+                        "positions": common_positions,
+                        "orders": [],
+                        "trades": [],
+                        "margins": {
+                            "equity": {
+                                "available": {
+                                    "live_balance": 10_529.3,
+                                    "opening_balance": 10_529.3,
+                                },
+                                "utilised": {
+                                    "delivery": 0,
+                                    "debits": 0,
+                                    "payout": 0,
+                                },
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (raw_dir / "2026-08-10.json").write_text(
+                json.dumps(
+                    {
+                        "snapshot_date_ist": "2026-08-10",
+                        "summary": {"account_value": 33_625.4},
+                        "holdings": [
+                            {
+                                "tradingsymbol": "GOLDBEES",
+                                "quantity": 136,
+                                "t1_quantity": 0,
+                                "used_quantity": 0,
+                                "last_price": 124.57,
+                            }
+                        ],
+                        "positions": {
+                            "net": [
+                                {
+                                    "tradingsymbol": "GOLDBEES",
+                                    "exchange": "NSE",
+                                    "product": "CNC",
+                                    "quantity": 6,
+                                    "overnight_quantity": 0,
+                                    "last_price": 124.58,
+                                }
+                            ],
+                            "day": [],
+                        },
+                        "orders": [],
+                        "trades": [],
+                        "margins": {
+                            "equity": {
+                                "available": {
+                                    "live_balance": 15_936.4,
+                                    "opening_balance": 0,
+                                    "intraday_payin": 16_684,
+                                },
+                                "utilised": {
+                                    "delivery": 0,
+                                    "debits": 747.6,
+                                    "payout": 0,
+                                },
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (raw_dir / "2026-08-14.json").write_text(
+                json.dumps(
+                    {
+                        "snapshot_date_ist": "2026-08-14",
+                        "summary": {"account_value": 45_619.32},
+                        "holdings": [
+                            {
+                                "tradingsymbol": "GOLDBEES",
+                                "exchange": "NSE",
+                                "quantity": 132,
+                                "t1_quantity": 0,
+                                "used_quantity": 6,
+                                "last_price": 125.11,
+                            }
+                        ],
+                        "positions": common_positions,
+                        "orders": [
+                            {
+                                "tradingsymbol": "MON100",
+                                "exchange": "NSE",
+                                "product": "CNC",
+                                "transaction_type": "BUY",
+                                "status": "OPEN",
+                                "pending_quantity": 22,
+                                "price": 332.6,
+                            }
+                        ],
+                        "trades": [],
+                        "margins": {
+                            "equity": {
+                                "available": {
+                                    "live_balance": 29_855.46,
+                                    "opening_balance": 36_422,
+                                },
+                                "utilised": {
+                                    "delivery": 0,
+                                    "debits": 6_566.54,
+                                    "payout": 0,
+                                },
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            payload = build_dashboard_payload(ledger_dir)
+
+            withdrawal = next(
+                item
+                for item in payload["cashflows"]
+                if item["date"] == "2026-08-10"
+            )
+            self.assertEqual(withdrawal["contribution"], 16_684)
+            self.assertEqual(withdrawal["withdrawal"], 10_529.3)
+            latest = payload["latest"]
+            self.assertEqual(latest["blocked_cash"], 6_566.54)
+            self.assertEqual(latest["value"], 52_185.86)
+            self.assertEqual(
+                payload["coverage"]["cashflow_quality"],
+                "includes_inferred_withdrawals",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

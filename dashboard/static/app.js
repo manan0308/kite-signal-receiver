@@ -373,7 +373,7 @@ function render(payload) {
   setSignedClass($("xirrValue"), metrics.xirr);
   $("xirrNote").textContent = metrics.xirr === null
     ? "Needs cash flows on at least two dates"
-    : "Annualised, cash-flow adjusted";
+    : `${coverage.day_count}-day history, annualised`;
   $("drawdownValue").textContent = formatPct(metrics.max_drawdown);
   setSignedClass($("drawdownValue"), metrics.max_drawdown);
   $("dayPnlValue").textContent = formatINR(latest.market_pnl);
@@ -382,9 +382,12 @@ function render(payload) {
   $("coverageText").textContent =
     `${coverage.snapshot_count} snapshot${coverage.snapshot_count === 1 ? "" : "s"} · ${coverage.day_count} days`;
   $("lastUpdated").textContent = `Snapshot ${formatDateTime(latest.timestamp)}`;
+  const cashflowNote = coverage.cashflow_quality === "includes_inferred_withdrawals"
+    ? " One material withdrawal was reconstructed from Kite's opening-balance reset."
+    : "";
   $("historyNote").textContent = coverage.snapshot_count < 2
     ? "Performance history begins with this snapshot. XIRR, volatility and drawdown become meaningful as daily observations accumulate."
-    : `Showing ${coverage.snapshot_count} daily account observations from ${formatDate(coverage.start)}.`;
+    : `Showing ${coverage.snapshot_count} daily account observations from ${formatDate(coverage.start)}.${cashflowNote}`;
   $("volatilityValue").textContent =
     `Volatility ${formatPct(metrics.annualised_volatility)}`;
   $("sharpeValue").textContent = Number.isFinite(metrics.sharpe)
@@ -397,6 +400,7 @@ function render(payload) {
   $("cashBalance").textContent = formatINR(latest.cash_balance);
   $("settledHoldings").textContent = formatINR(latest.settled_holdings);
   $("sameDayPositions").textContent = formatINR(latest.same_day_cnc);
+  $("blockedCash").textContent = formatINR(latest.blocked_cash);
   $("orderTradeCount").textContent = `${latest.orders} / ${latest.trades}`;
   const invested = latest.settled_holdings + latest.same_day_cnc;
   $("investedValue").textContent = formatINR(invested);

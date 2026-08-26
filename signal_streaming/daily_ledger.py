@@ -17,7 +17,7 @@ from signal_streaming.vps_autologin import read_credentials
 
 
 IST = ZoneInfo("Asia/Kolkata")
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 SUMMARY_FIELDS = [
@@ -37,6 +37,8 @@ SUMMARY_FIELDS = [
     "equity_opening_balance",
     "equity_collateral",
     "equity_utilised_debits",
+    "equity_delivery_blocked",
+    "pending_order_cash_blocked",
     "orders_count",
     "trades_count",
     "net_positions_count",
@@ -141,6 +143,17 @@ TRADE_FIELDS = [
     "exchange_timestamp",
 ]
 
+ACTIVE_ORDER_STATUSES = {
+    "OPEN",
+    "TRIGGER PENDING",
+    "AMO REQ RECEIVED",
+    "PUT ORDER REQ RECEIVED",
+    "VALIDATION PENDING",
+    "MODIFY VALIDATION PENDING",
+    "MODIFY PENDING",
+    "CANCEL PENDING",
+}
+
 
 def _number(value: Any) -> float:
     try:
@@ -164,12 +177,16 @@ def calculate_account_value(
     holdings_market_value: Any,
     live_balance: Any,
     same_day_cnc_market_value: Any,
+    delivery_blocked: Any = 0,
+    pending_order_cash_blocked: Any = 0,
 ) -> float:
     """Calculate the marked account value for the supported CNC workflow."""
     return round(
         _number(holdings_market_value)
         + _number(live_balance)
-        + _number(same_day_cnc_market_value),
+        + _number(same_day_cnc_market_value)
+        + _number(delivery_blocked)
+        + _number(pending_order_cash_blocked),
         2,
     )
 
@@ -230,7 +247,9 @@ def _holding_row(
     t1_quantity = _integer(holding.get("t1_quantity"))
     used_quantity = _integer(holding.get("used_quantity"))
     total_quantity = quantity + t1_quantity
-    net_quantity = max(total_quantity - used_quantity, 0)
+    # Kite's used_quantity is consumed from settled quantity. T1 quantity is
+    # already net of same-day sales and must not be reduced a second time.
+    net_quantity = max(quantity - used_quantity, 0) + t1_quantity
     average_price = _number(holding.get("average_price"))
     last_price = _number(holding.get("last_price"))
     return {
@@ -294,6 +313,38 @@ def _same_day_cnc_market_value(positions: dict[str, Any]) -> float:
                 item.get("pnl")
             )
     return round(market_value, 2)
+
+
+def _pending_order_cash_blocked(
+    orders: list[dict[str, Any]],
+    utilised_debits: Any,
+    delivery_blocked: Any = 0,
+) -> float:
+    """Return cash blocked by active CNC buy orders but not yet invested."""
+    pending_notional = 0.0
+    for order in orders:
+        if _text(order.get("status")).upper() not in ACTIVE_ORDER_STATUSES:
+            continue
+        if _text(order.get("transaction_type")).upper() != "BUY":
+            continue
+        if _text(order.get("product")).upper() != "CNC":
+            continue
+        if _text(order.get("exchange")).upper() not in {"NSE", "BSE"}:
+            continue
+        pending_raw = order.get("pending_quantity")
+        pending_quantity = _integer(
+            order.get("quantity") if pending_raw is None else pending_raw
+        )
+        price = _number(order.get("price"))
+        pending_notional += max(pending_quantity, 0) * max(price, 0)
+
+    if pending_notional <= 0:
+        return 0.0
+    non_delivery_debits = max(
+        _number(utilised_debits) - _number(delivery_blocked),
+        0,
+    )
+    return round(min(pending_notional, non_delivery_debits), 2)
 
 
 def _position_pnl(
@@ -418,6 +469,15 @@ def capture_daily_ledger(
             same_day_cnc_market_value = _same_day_cnc_market_value(
                 positions
             )
+            equity_delivery_blocked = round(
+                max(_number(utilised.get("delivery")), 0),
+                2,
+            )
+            pending_order_cash_blocked = _pending_order_cash_blocked(
+                orders,
+                utilised.get("debits"),
+                equity_delivery_blocked,
+            )
             holdings_day_pnl = round(
                 sum(
                     _number(row["net_quantity"])
@@ -459,6 +519,8 @@ def capture_daily_ledger(
                     holdings_market_value,
                     equity_live_balance,
                     same_day_cnc_market_value,
+                    equity_delivery_blocked,
+                    pending_order_cash_blocked,
                 ),
                 "equity_opening_balance": round(
                     _number(available.get("opening_balance")), 2
@@ -469,6 +531,8 @@ def capture_daily_ledger(
                 "equity_utilised_debits": round(
                     _number(utilised.get("debits")), 2
                 ),
+                "equity_delivery_blocked": equity_delivery_blocked,
+                "pending_order_cash_blocked": pending_order_cash_blocked,
                 "orders_count": len(order_rows),
                 "trades_count": len(trade_rows),
                 "net_positions_count": len(
@@ -524,6 +588,14 @@ def capture_daily_ledger(
                 },
             )
 
+            total_blocked_cash = (
+                equity_delivery_blocked + pending_order_cash_blocked
+            )
+            blocked_cash_line = (
+                f"Temporarily blocked cash: ₹{total_blocked_cash:,.2f}\n"
+                if total_blocked_cash
+                else ""
+            )
             notify(
                 "Today's account summary\n\n"
                 f"Date: {format_date_long(snapshot_date)}\n"
@@ -534,6 +606,7 @@ def capture_daily_ledger(
                 f"{summary_row['same_day_cnc_market_value']:,.2f}\n"
                 f"Current cash balance: ₹"
                 f"{summary_row['equity_live_balance']:,.2f}\n"
+                f"{blocked_cash_line}"
                 f"Market P&L today: ₹"
                 f"{summary_row['market_pnl_today']:,.2f}\n"
                 f"Orders: {len(order_rows)} | Trades: {len(trade_rows)}"

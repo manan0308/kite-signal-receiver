@@ -24,7 +24,8 @@
     "slippage_buy": 0.0003,
     "slippage_sell": 0.00004,
     "settlement_wait_seconds": 10,
-    "order_pause_seconds": 10,
+    "order_status_timeout_seconds": 3,
+    "order_status_poll_seconds": 0.4,
     "execution_log_file": "signal_execution_history.csv"
   }
 }
