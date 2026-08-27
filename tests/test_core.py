@@ -192,7 +192,7 @@ class FormattingTests(unittest.TestCase):
                 "trades": {"GOLDBEES": 1},
             },
         )
-        self.assertIn("Order filled in Kite", message)
+        self.assertIn("Order completed in Kite", message)
         self.assertIn("Buy 1 unit of GOLDBEES", message)
         self.assertIn("27th July, 2026 (Monday)", message)
 
@@ -202,20 +202,64 @@ class FormattingTests(unittest.TestCase):
             1_750.25,
         )
 
-    def test_t1_quantity_is_not_reduced_twice(self) -> None:
+    def test_used_quantity_is_not_subtracted_again(self) -> None:
         row = _holding_row(
             {
                 "tradingsymbol": "GOLDBEES",
-                "quantity": 0,
-                "t1_quantity": 33,
-                "used_quantity": 6,
+                "quantity": 598,
+                "t1_quantity": 50,
+                "used_quantity": 18,
                 "last_price": 100,
             },
-            "2026-07-29",
-            "2026-07-29T10:35:00+00:00",
+            "2026-08-27",
+            "2026-08-27T10:35:00+00:00",
         )
-        self.assertEqual(row["net_quantity"], 33)
-        self.assertEqual(row["market_value"], 3_300)
+        self.assertEqual(row["net_quantity"], 648)
+        self.assertEqual(row["market_value"], 64_800)
+
+    def test_mixed_order_notification_lists_each_outcome(self) -> None:
+        message = signal_result_notification(
+            {
+                "signal_id": "mixed-order",
+                "signal_date": "2026-08-27",
+            },
+            {
+                "status": "partial_or_failed",
+                "attempted_orders": 2,
+                "trades": {"GOLDBEES": -18, "MON100": 40},
+                "placed_orders": [
+                    {
+                        "symbol": "GOLDBEES",
+                        "transaction": "SELL",
+                        "requested_qty": 18,
+                        "filled_qty": 18,
+                        "pending_qty": 0,
+                        "broker_status": "COMPLETE",
+                        "average_price": 129.91,
+                    },
+                    {
+                        "symbol": "MON100",
+                        "transaction": "BUY",
+                        "requested_qty": 40,
+                        "filled_qty": 0,
+                        "pending_qty": 40,
+                        "broker_status": "REJECTED",
+                        "status_message": "Outside the circuit limits.",
+                    },
+                ],
+            },
+        )
+        self.assertIn(
+            "Some orders completed; others need attention",
+            message,
+        )
+        self.assertIn(
+            "Completed: Sold 18 units of GOLDBEES at an average price of "
+            "₹129.91",
+            message,
+        )
+        self.assertIn("Rejected: Buy 40 units of MON100", message)
+        self.assertIn("Reason: Outside the circuit limits.", message)
 
 
 class ManualOrderTests(unittest.TestCase):
@@ -286,7 +330,7 @@ class ManualOrderTests(unittest.TestCase):
             },
             result,
         )
-        self.assertIn("Kite rejected the order", message)
+        self.assertIn("Order rejected by Kite", message)
         self.assertIn("circuit limits", message)
 
 

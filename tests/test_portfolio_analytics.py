@@ -252,7 +252,7 @@ class PortfolioAnalyticsTests(unittest.TestCase):
             self.assertEqual(withdrawal["withdrawal"], 10_529.3)
             latest = payload["latest"]
             self.assertEqual(latest["blocked_cash"], 6_566.54)
-            self.assertEqual(latest["value"], 52_185.86)
+            self.assertEqual(latest["value"], 52_936.52)
             self.assertEqual(
                 payload["coverage"]["cashflow_quality"],
                 "includes_inferred_withdrawals",

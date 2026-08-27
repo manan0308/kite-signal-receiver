@@ -247,9 +247,9 @@ def _holding_row(
     t1_quantity = _integer(holding.get("t1_quantity"))
     used_quantity = _integer(holding.get("used_quantity"))
     total_quantity = quantity + t1_quantity
-    # Kite's used_quantity is consumed from settled quantity. T1 quantity is
-    # already net of same-day sales and must not be reduced a second time.
-    net_quantity = max(quantity - used_quantity, 0) + t1_quantity
+    # Kite's holdings quantity is already reduced after a same-day sale.
+    # used_quantity is audit metadata and must not be subtracted again.
+    net_quantity = max(quantity, 0) + max(t1_quantity, 0)
     average_price = _number(holding.get("average_price"))
     last_price = _number(holding.get("last_price"))
     return {
@@ -300,8 +300,8 @@ def _same_day_cnc_market_value(positions: dict[str, Any]) -> float:
 
         quantity = _integer(item.get("quantity"))
         if quantity <= 0:
-            # Same-day sales from existing holdings are already removed through
-            # the holding's used_quantity field.
+            # Same-day sales are already reflected in holdings quantity and
+            # the live cash balance, so the negative position is not added.
             continue
 
         multiplier = _number(item.get("multiplier")) or 1.0

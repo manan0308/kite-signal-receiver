@@ -112,12 +112,12 @@ def _summary_value(row: dict[str, str]) -> float:
 
 
 def _net_holding_quantity(item: dict[str, Any]) -> int:
-    settled = max(
-        _integer(item.get("quantity")) - _integer(item.get("used_quantity")),
+    # Kite already reduces quantity after a same-day holdings sale.
+    # used_quantity is informational and subtracting it double-counts the sale.
+    return max(_integer(item.get("quantity")), 0) + max(
+        _integer(item.get("t1_quantity")),
         0,
     )
-    # Kite's T1 quantity is already net of same-day sales.
-    return settled + max(_integer(item.get("t1_quantity")), 0)
 
 
 def _raw_snapshot_values(payload: dict[str, Any]) -> dict[str, float]:

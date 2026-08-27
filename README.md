@@ -163,7 +163,8 @@ Manual orders are:
 - attempted once only to avoid duplicate orders after uncertain network
   responses;
 - checked against Kite's order history so Telegram distinguishes filled,
-  rejected, pending and uncertain requests.
+  rejected, pending and uncertain requests, with a separate outcome for every
+  order in a multi-asset signal.
 
 If the sender disconnects after an order attempt, the execution result remains
 authoritative and Jarvis logs the missed acknowledgement without sending a
@@ -324,10 +325,10 @@ settled holdings at Kite last price
 ```
 
 This avoids showing zero on days when newly bought CNC securities are still in
-Kite positions and have not moved into holdings. `used_quantity` is removed
-from settled quantity only; T1 quantity is already net and is not reduced a
-second time. The 4:05 PM Telegram summary reports the same account value,
-components, market P&L, orders and trades.
+Kite positions and have not moved into holdings. Kite already reduces the
+holdings `quantity` after a same-day sale; `used_quantity` is retained as audit
+metadata and is not subtracted again. The 4:05 PM Telegram summary reports the
+same account value, components, market P&L, orders and trades.
 
 Run it manually:
 

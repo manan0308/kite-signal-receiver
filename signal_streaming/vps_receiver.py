@@ -52,6 +52,70 @@ def request_path(path: str) -> str:
     return urlparse(path).path
 
 
+def _order_units(quantity: int) -> str:
+    return "unit" if quantity == 1 else "units"
+
+
+def _order_action(order: dict, quantity: int) -> str:
+    transaction = str(order.get("transaction", "")).upper()
+    verb = "Buy" if transaction == "BUY" else "Sell"
+    symbol = str(order.get("symbol", "Unknown"))
+    return f"{verb} {quantity} {_order_units(quantity)} of {symbol}"
+
+
+def _completed_action(order: dict, quantity: int) -> str:
+    transaction = str(order.get("transaction", "")).upper()
+    verb = "Bought" if transaction == "BUY" else "Sold"
+    symbol = str(order.get("symbol", "Unknown"))
+    action = f"{verb} {quantity} {_order_units(quantity)} of {symbol}"
+    average_price = float(order.get("average_price", 0) or 0)
+    if average_price > 0:
+        action += f" at an average price of ₹{average_price:,.2f}"
+    return action
+
+
+def _format_order_results(orders: list[dict]) -> str:
+    lines: list[str] = []
+    for order in orders:
+        status = str(order.get("broker_status", "UNKNOWN")).upper()
+        requested = int(order.get("requested_qty", 0) or 0)
+        filled = int(order.get("filled_qty", 0) or 0)
+        pending = int(order.get("pending_qty", 0) or 0)
+        reason = str(order.get("status_message", "")).strip()
+
+        if status == "COMPLETE" and filled == requested:
+            lines.append(f"Completed: {_completed_action(order, filled)}")
+        elif status == "REJECTED":
+            lines.append(f"Rejected: {_order_action(order, requested)}")
+            if reason:
+                lines.append(f"Reason: {reason}")
+        elif filled > 0:
+            lines.append(
+                "Partially filled: "
+                f"{_completed_action(order, filled)}; "
+                f"{pending} {_order_units(pending)} remain"
+            )
+            if reason:
+                lines.append(f"Broker message: {reason}")
+        elif status in {
+            "OPEN",
+            "TRIGGER PENDING",
+            "VALIDATION PENDING",
+            "PUT ORDER REQ RECEIVED",
+            "AMO REQ RECEIVED",
+        }:
+            lines.append(f"Pending: {_order_action(order, requested)}")
+        elif status == "CANCELLED":
+            lines.append(f"Cancelled: {_order_action(order, requested)}")
+            if reason:
+                lines.append(f"Reason: {reason}")
+        else:
+            lines.append(f"Status unconfirmed: {_order_action(order, requested)}")
+            if reason:
+                lines.append(f"Details: {reason}")
+    return "\n".join(lines)
+
+
 def signal_result_notification(
     signal: dict,
     result: dict,
@@ -64,12 +128,11 @@ def signal_result_notification(
     )
 
     placed_orders = result.get("placed_orders", []) or []
-    rejected_reasons = [
-        str(order.get("status_message", "")).strip()
+    broker_statuses = [
+        str(order.get("broker_status", "UNKNOWN")).upper()
         for order in placed_orders
-        if str(order.get("broker_status", "")).upper() == "REJECTED"
-        and str(order.get("status_message", "")).strip()
     ]
+    completed_count = broker_statuses.count("COMPLETE")
 
     if status == "dry_run":
         title = "Signal checked in dry-run mode"
@@ -77,16 +140,32 @@ def signal_result_notification(
     elif attempted_orders == 0:
         title = "No portfolio changes were needed"
         closing = "The account already matches the requested positions."
+    elif placed_orders and completed_count == len(placed_orders):
+        title = (
+            "Order completed in Kite"
+            if len(placed_orders) == 1
+            else "All orders completed in Kite"
+        )
+        closing = "Kite confirms the completed quantities shown above."
+    elif placed_orders and completed_count:
+        title = "Some orders completed; others need attention"
+        closing = (
+            "Completed orders will not be repeated. Other orders will not "
+            "be retried automatically."
+        )
+    elif placed_orders and set(broker_statuses) == {"REJECTED"}:
+        title = (
+            "Order rejected by Kite"
+            if len(placed_orders) == 1
+            else "Orders rejected by Kite"
+        )
+        closing = "Rejected orders will not be retried automatically."
     elif status == "completed":
-        title = "Order filled in Kite"
+        title = "Order completed in Kite"
         closing = "Kite confirms the requested quantity was filled."
     elif status == "rejected":
-        title = "Kite rejected the order"
-        closing = (
-            rejected_reasons[0]
-            if rejected_reasons
-            else "Kite rejected the request without a detailed reason."
-        )
+        title = "Order rejected by Kite"
+        closing = "The rejected order will not be retried automatically."
     elif status == "pending":
         title = "Order is pending in Kite"
         closing = (
@@ -112,9 +191,14 @@ def signal_result_notification(
             "retry will be made."
         )
 
+    if placed_orders:
+        details = "Order results\n" + _format_order_results(placed_orders)
+    else:
+        details = "Planned changes\n" + action
+
     return (
         f"{title}\n\n"
-        f"{action}\n"
+        f"{details}\n\n"
         f"Date: {signal_date}\n"
         f"Signal ID: {signal['signal_id']}\n"
         f"Order attempts: {attempted_orders}\n"
